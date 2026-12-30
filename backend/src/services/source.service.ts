@@ -1,30 +1,166 @@
-import { PrismaClient, Source } from "@prisma/client";
+import { Prisma, Source } from "@prisma/client";
 import { prisma } from "../config/database";
 import { HttpException } from "../exceptions/HttpException";
+
+export interface GetAllSourcesOptions {
+    skip?: number;
+    limit?: number;
+    approved?: boolean;
+    all?: boolean;
+    tag?: string;
+    tagId?: number;
+    dateFrom?: Date;
+    dateTo?: Date;
+    orderBy?: "createdAt" | "updatedAt" | "title";
+    orderDirection?: "asc" | "desc";
+}
 
 class SourceService {
     private prisma = prisma;
 
-    public async getAllSources(skip?: number, limit?: number, approved?: boolean, all?: boolean) {
+    private async generateUniqueTagSlug(name: string): Promise<string> {
+        const baseSlug =
+            name
+                .toLowerCase()
+                .trim()
+                .replace(/[^a-z0-9\s-]/g, "")
+                .replace(/\s+/g, "-")
+                .replace(/-+/g, "-")
+                .replace(/^-|-$/g, "") || "tag";
+
+        let slug = baseSlug;
+        let counter = 1;
+
+        while (true) {
+            const existing = await this.prisma.tag.findUnique({
+                where: { slug },
+                select: { id: true },
+            });
+            if (!existing) {
+                break;
+            }
+            slug = `${baseSlug}-${counter}`;
+            counter++;
+        }
+
+        return slug;
+    }
+
+    private async resolveTagIds(hashtags: string[]): Promise<number[]> {
+        const cleanedNames = Array.from(
+            new Set(
+                hashtags
+                    .map((t) => t.trim().replace(/^#+/, "").trim())
+                    .filter(Boolean)
+            )
+        );
+
+        const tagIds: number[] = [];
+
+        for (const name of cleanedNames) {
+            const existing = await this.prisma.tag.findFirst({
+                where: {
+                    name: {
+                        equals: name,
+                        mode: "insensitive",
+                    },
+                },
+                select: { id: true },
+            });
+
+            if (existing) {
+                tagIds.push(existing.id);
+            } else {
+                const slug = await this.generateUniqueTagSlug(name);
+                const created = await this.prisma.tag.create({
+                    data: { name, slug },
+                    select: { id: true },
+                });
+                tagIds.push(created.id);
+            }
+        }
+
+        return tagIds;
+    }
+
+    public async getAllSources(options: GetAllSourcesOptions = {}) {
         try {
-            const whereClause = all ? {} : (approved === undefined ? { approved: true } : { approved });
+            const {
+                skip,
+                limit,
+                approved,
+                all,
+                tag,
+                tagId,
+                dateFrom,
+                dateTo,
+                orderBy,
+                orderDirection,
+            } = options;
+
+            const whereClause: Prisma.SourceWhereInput = {};
+
+            if (approved !== undefined) {
+                whereClause.approved = approved;
+            } else if (!all) {
+                whereClause.approved = true;
+            }
+
+            if (tagId !== undefined && !isNaN(tagId)) {
+                whereClause.tags = {
+                    some: { id: tagId },
+                };
+            } else if (tag) {
+                const tagNames = tag
+                    .split(",")
+                    .map((t) => t.trim().replace(/^#+/, "").trim())
+                    .filter(Boolean);
+                if (tagNames.length > 0) {
+                    whereClause.tags = {
+                        some: {
+                            OR: tagNames.flatMap((t) => [
+                                { name: { equals: t, mode: "insensitive" as const } },
+                                { slug: { equals: t, mode: "insensitive" as const } },
+                            ]),
+                        },
+                    };
+                }
+            }
+
+            if (dateFrom || dateTo) {
+                const createdAtFilter: Prisma.DateTimeFilter = {};
+                if (dateFrom) {
+                    createdAtFilter.gte = dateFrom;
+                }
+                if (dateTo) {
+                    createdAtFilter.lte = dateTo;
+                }
+                whereClause.createdAt = createdAtFilter;
+            }
+
+            const allowedOrderFields = ["createdAt", "updatedAt", "title"] as const;
+            const sortField =
+                orderBy && allowedOrderFields.includes(orderBy) ? orderBy : "title";
+            const sortDirection: Prisma.SortOrder =
+                orderDirection === "asc" ? "asc" : "desc";
+
             const count = await this.prisma.source.count({ where: whereClause });
             const sources = await this.prisma.source.findMany({
                 where: whereClause,
                 skip: skip || 0,
                 take: limit || undefined,
                 include: {
-                    tags: true
+                    tags: true,
                 },
                 orderBy: {
-                    title: 'desc',
+                    [sortField]: sortDirection,
                 },
             });
             return { sources, count };
         } catch (error) {
             throw new HttpException(500, "Error fetching sources");
-        };
-    };
+        }
+    }
 
     public async getSourceById(id: number): Promise<Source | null> {
         try {
@@ -97,6 +233,12 @@ class SourceService {
             if (sourceTitle) {
                 throw new HttpException(409, "Source already exists");
             };
+
+            const tagIds =
+                data.hashtags && data.hashtags.length > 0
+                    ? await this.resolveTagIds(data.hashtags)
+                    : [];
+
             const source = await this.prisma.source.create({
                 data: {
                     title: data.title,
@@ -108,8 +250,8 @@ class SourceService {
                     tgUsername: data.tgUsername,
                     active: data.active ?? true,
                     approved: data.approved ?? false,
-                    tags: data.hashtags
-                        ? { connect: data.hashtags.map((name => ({ name }))) }
+                    tags: tagIds.length > 0
+                        ? { connect: tagIds.map((id) => ({ id })) }
                         : undefined
                 },
                 include: {
@@ -118,6 +260,9 @@ class SourceService {
             });
             return source;
         } catch (error) {
+            if (error instanceof HttpException) {
+                throw error;
+            }
             throw new HttpException(500, "Error creating source");
         }
     };
@@ -135,6 +280,11 @@ class SourceService {
         approved?: boolean,
     }) {
         try {
+            const tagIds =
+                data.hashtags !== undefined
+                    ? await this.resolveTagIds(data.hashtags)
+                    : undefined;
+
             const source = await this.prisma.source.update({
                 where: { id },
                 data: {
@@ -147,7 +297,7 @@ class SourceService {
                     ...(data.tgUsername !== undefined && { tgUsername: data.tgUsername }),
                     ...(data.active !== undefined && { active: data.active }),
                     ...(data.approved !== undefined && { approved: data.approved }),
-                    ...(data.hashtags && { tags: { set: [], connect: data.hashtags.map((name => ({ name }))) } }),
+                    ...(tagIds !== undefined && { tags: { set: tagIds.map((tagId) => ({ id: tagId })) } }),
                 },
                 include: {
                     tags: true
@@ -155,6 +305,9 @@ class SourceService {
             });
             return source;
         } catch (error) {
+            if (error instanceof HttpException) {
+                throw error;
+            }
             throw new HttpException(500, "Error updating source");
         }
     };

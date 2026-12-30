@@ -11,29 +11,78 @@ class SourceController {
         next: NextFunction
     ): Promise<void> => {
         try {
-            const { page, limit, skip } = getPaginationParams(req.query);
+            const { limit, skip } = getPaginationParams(req.query);
             const all = req.query.all === "true";
             const approved =
-                req.query.approved === undefined
+                req.query.approved === undefined || req.query.approved === ""
                     ? undefined
                     : req.query.approved === "true";
-            const { sources, count } = await this.sourceService.getAllSources(
+
+            const tag =
+                typeof req.query.tag === "string" && req.query.tag.trim().length > 0
+                    ? req.query.tag.trim()
+                    : undefined;
+
+            const parsedTagId =
+                typeof req.query.tagId === "string" && req.query.tagId.trim().length > 0
+                    ? parseInt(req.query.tagId, 10)
+                    : undefined;
+            const tagId = parsedTagId !== undefined && !isNaN(parsedTagId) ? parsedTagId : undefined;
+
+            let dateFrom: Date | undefined;
+            if (typeof req.query.dateFrom === "string" && req.query.dateFrom.trim()) {
+                const parsed = new Date(req.query.dateFrom.trim());
+                if (!isNaN(parsed.getTime())) {
+                    dateFrom = parsed;
+                }
+            }
+
+            let dateTo: Date | undefined;
+            if (typeof req.query.dateTo === "string" && req.query.dateTo.trim()) {
+                const rawDateTo = req.query.dateTo.trim();
+                const parsed = rawDateTo.includes("T")
+                    ? new Date(rawDateTo)
+                    : new Date(`${rawDateTo}T23:59:59.999Z`);
+                if (!isNaN(parsed.getTime())) {
+                    dateTo = parsed;
+                }
+            }
+
+            const allowedOrderBy = ["createdAt", "updatedAt", "title"] as const;
+            const rawOrderBy = req.query.orderBy as string | undefined;
+            const orderBy = allowedOrderBy.includes(rawOrderBy as any)
+                ? (rawOrderBy as "createdAt" | "updatedAt" | "title")
+                : undefined;
+
+            const rawOrderDirection = req.query.orderDirection as string | undefined;
+            const orderDirection =
+                rawOrderDirection === "asc" || rawOrderDirection === "desc"
+                    ? rawOrderDirection
+                    : undefined;
+
+            const { sources, count } = await this.sourceService.getAllSources({
                 skip,
                 limit,
                 approved,
-                all
-            );
+                all,
+                tag,
+                tagId,
+                dateFrom,
+                dateTo,
+                orderBy,
+                orderDirection,
+            });
 
-            // const meta = getPaginationMeta(count, page, limit);
+            const effectiveLimit = limit || count || 1;
 
             res.status(200).json({
                 data: sources,
                 meta: {
                     total: count,
                     skip,
-                    limit,
-                    currentPage: Math.floor(skip / limit) + 1,
-                    totalPages: Math.ceil(count / limit),
+                    limit: effectiveLimit,
+                    currentPage: Math.floor(skip / effectiveLimit) + 1,
+                    totalPages: Math.ceil(count / effectiveLimit),
                   },
                 message: "findAllSources",
             });

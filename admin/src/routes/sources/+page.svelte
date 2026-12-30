@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import AdminLayout from '$lib/components/layout/AdminLayout.svelte';
-	import Table from '$lib/components/ui/Table.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
@@ -10,6 +9,12 @@
 	import { toastStore } from '$lib/stores/toast';
 
 	const pageTitle = 'Kaynak Yonetimi | Admin Panel';
+
+	interface Tag {
+		id: number;
+		name: string;
+		slug?: string;
+	}
 
 	interface Source {
 		id: number;
@@ -22,12 +27,13 @@
 		tgUsername?: string | null;
 		active: boolean;
 		approved: boolean;
-		tags?: { id: number; name: string }[];
+		tags?: Tag[];
 		createdAt: string;
 		updatedAt: string;
 	}
 
 	let sources: Source[] = [];
+	let availableTags: Tag[] = [];
 	let loading = false;
 	let isModalOpen = false;
 	let isDeleteModalOpen = false;
@@ -40,45 +46,170 @@
 	let totalItems = 0;
 	const itemsPerPage = 10;
 
+	// Filters & sorting
+	let approvedFilter: 'all' | 'approved' | 'unapproved' = 'all';
+	let selectedTagFilter = '';
+	let dateFrom = '';
+	let dateTo = '';
+	let sortOption = 'createdAt:desc';
+
 	// Form data
 	let formData = {
 		title: '',
 		url: '',
 		description: '',
 		active: true,
-		approved: false
+		approved: false,
+		hashtags: [] as string[]
 	};
+
+	let tagInput = '';
 
 	const columns = [
 		{ key: 'title', label: 'Kaynak Adi' },
+		{ key: 'tags', label: 'Etiketler' },
 		{ key: 'groupName', label: 'Grup' },
 		{ key: 'tgUsername', label: 'Ekleyen' },
 		{ key: 'approved', label: 'Onayli' },
-		{ key: 'createdAt', label: 'Tarih' }
+		{ key: 'createdAt', label: 'Tarih', sortable: true }
 	];
 
+	$: [sortBy, sortDirection] = sortOption.split(':') as [
+		'createdAt' | 'title',
+		'asc' | 'desc'
+	];
+
+	$: hasActiveFilters =
+		approvedFilter !== 'all' ||
+		selectedTagFilter !== '' ||
+		dateFrom !== '' ||
+		dateTo !== '';
+
+	$: filteredTagSuggestions = availableTags.filter((tag) => {
+		const alreadySelected = formData.hashtags.some(
+			(t) => t.toLowerCase() === tag.name.toLowerCase()
+		);
+		if (alreadySelected) return false;
+		if (!tagInput.trim()) return true;
+		const query = tagInput.trim().replace(/^#+/, '').toLowerCase();
+		return tag.name.toLowerCase().includes(query);
+	});
+
 	onMount(() => {
+		loadTags();
 		loadSources();
 	});
+
+	async function loadTags() {
+		try {
+			const response = await getData<Tag>('hashtags', false, 100, 1, undefined, {
+				orderBy: 'name',
+				orderDirection: 'asc',
+				includePostCount: 'false'
+			});
+			availableTags = response.data || [];
+		} catch (error) {
+			console.error('Error loading tags:', error);
+		}
+	}
 
 	async function loadSources() {
 		loading = true;
 		try {
+			const [orderBy, orderDirection] = sortOption.split(':');
+			const params: Record<string, string> = {
+				orderBy,
+				orderDirection
+			};
+
+			if (approvedFilter === 'all') {
+				params.all = 'true';
+			} else if (approvedFilter === 'approved') {
+				params.approved = 'true';
+			} else {
+				params.approved = 'false';
+			}
+
+			if (selectedTagFilter) {
+				params.tag = selectedTagFilter;
+			}
+
+			if (dateFrom) {
+				params.dateFrom = dateFrom;
+			}
+
+			if (dateTo) {
+				params.dateTo = dateTo;
+			}
+
 			const response = await getData<Source>(
 				'sources',
 				false,
 				itemsPerPage,
 				currentPage,
 				undefined,
-				{ all: 'true' }
+				params
 			);
 			sources = response.data || [];
-			totalItems = (response.meta as any)?.total || sources.length;
-			totalPages = Math.ceil(totalItems / itemsPerPage);
+			totalItems = (response.meta as any)?.total ?? sources.length;
+			totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
 		} catch (error) {
 			toastStore.add('error', 'Kaynaklar yuklenirken hata olustu');
 		} finally {
 			loading = false;
+		}
+	}
+
+	function applyFilters() {
+		currentPage = 1;
+		loadSources();
+	}
+
+	function clearFilters() {
+		approvedFilter = 'all';
+		selectedTagFilter = '';
+		dateFrom = '';
+		dateTo = '';
+		sortOption = 'createdAt:desc';
+		currentPage = 1;
+		loadSources();
+	}
+
+	function filterByTag(tagName: string) {
+		selectedTagFilter = tagName;
+		currentPage = 1;
+		loadSources();
+	}
+
+	function toggleDateSort() {
+		if (sortOption === 'createdAt:desc') {
+			sortOption = 'createdAt:asc';
+		} else {
+			sortOption = 'createdAt:desc';
+		}
+		currentPage = 1;
+		loadSources();
+	}
+
+	function addTagToForm(rawTag: string) {
+		const cleaned = rawTag.trim().replace(/^#+/, '').trim();
+		if (!cleaned) return;
+
+		const exists = formData.hashtags.some((t) => t.toLowerCase() === cleaned.toLowerCase());
+		if (!exists) {
+			formData.hashtags = [...formData.hashtags, cleaned];
+		}
+		tagInput = '';
+	}
+
+	function removeTagFromForm(tagName: string) {
+		formData.hashtags = formData.hashtags.filter((t) => t !== tagName);
+	}
+
+	function handleTagKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter' || e.key === ',') {
+			e.preventDefault();
+			addTagToForm(tagInput);
 		}
 	}
 
@@ -89,8 +220,10 @@
 			url: '',
 			description: '',
 			active: true,
-			approved: false
+			approved: false,
+			hashtags: []
 		};
+		tagInput = '';
 		isModalOpen = true;
 	}
 
@@ -101,8 +234,10 @@
 			url: source.url,
 			description: source.description || '',
 			active: source.active,
-			approved: source.approved
+			approved: source.approved,
+			hashtags: source.tags ? source.tags.map((t) => t.name) : []
 		};
+		tagInput = '';
 		isModalOpen = true;
 	}
 
@@ -114,6 +249,7 @@
 	function closeModal() {
 		isModalOpen = false;
 		editingSource = null;
+		tagInput = '';
 	}
 
 	function closeDetailModal() {
@@ -133,6 +269,9 @@
 
 	async function handleSubmit(e: Event) {
 		e.preventDefault();
+		if (tagInput.trim()) {
+			addTagToForm(tagInput);
+		}
 		loading = true;
 
 		try {
@@ -141,14 +280,15 @@
 				url: formData.url,
 				description: formData.description || undefined,
 				active: formData.active,
-				approved: formData.approved
+				approved: formData.approved,
+				hashtags: formData.hashtags
 			};
 			if (editingSource) {
 				const result = await updateData('sources', editingSource.id, payload);
 				if (result.success) {
 					toastStore.add('success', 'Kaynak basariyla guncellendi');
 					closeModal();
-					await loadSources();
+					await Promise.all([loadSources(), loadTags()]);
 				} else {
 					toastStore.add('error', result.message || 'Guncelleme basarisiz');
 				}
@@ -157,7 +297,7 @@
 				if (result.success) {
 					toastStore.add('success', 'Kaynak basariyla eklendi');
 					closeModal();
-					await loadSources();
+					await Promise.all([loadSources(), loadTags()]);
 				} else {
 					toastStore.add('error', result.message || 'Ekleme basarisiz');
 				}
@@ -211,7 +351,7 @@
 		loadSources();
 	}
 
-	// Count pending approvals
+	// Count pending approvals on current page
 	$: pendingCount = sources.filter((s) => !s.approved).length;
 </script>
 
@@ -245,6 +385,144 @@
 			</Button>
 		</div>
 
+		<!-- Filters & Sorting -->
+		<div
+			class="bg-white dark:bg-DarkerGrey shadow-sm border border-gray-200 dark:border-DarkLightGrey rounded-lg p-4 space-y-4"
+		>
+			<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+				<!-- Approval Filter -->
+				<div>
+					<label
+						for="approved-filter"
+						class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+					>
+						Onay Durumu
+					</label>
+					<select
+						id="approved-filter"
+						bind:value={approvedFilter}
+						on:change={applyFilters}
+						class="block w-full rounded-md border-gray-300 dark:border-DarkLightGrey shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm bg-white dark:bg-DarkGrey text-gray-900 dark:text-white"
+					>
+						<option value="all">Tumu</option>
+						<option value="approved">Onayli</option>
+						<option value="unapproved">Onaysiz (Beklemede)</option>
+					</select>
+				</div>
+
+				<!-- Tag Filter -->
+				<div>
+					<label
+						for="tag-filter"
+						class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+					>
+						Etiket
+					</label>
+					<select
+						id="tag-filter"
+						bind:value={selectedTagFilter}
+						on:change={applyFilters}
+						class="block w-full rounded-md border-gray-300 dark:border-DarkLightGrey shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm bg-white dark:bg-DarkGrey text-gray-900 dark:text-white"
+					>
+						<option value="">Tum Etiketler</option>
+						{#each availableTags as tag}
+							<option value={tag.name}>#{tag.name}</option>
+						{/each}
+					</select>
+				</div>
+
+				<!-- Date Created From -->
+				<div>
+					<label
+						for="date-from-filter"
+						class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+					>
+						Baslangic Tarihi
+					</label>
+					<input
+						id="date-from-filter"
+						type="date"
+						bind:value={dateFrom}
+						on:change={applyFilters}
+						class="block w-full rounded-md border-gray-300 dark:border-DarkLightGrey shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm bg-white dark:bg-DarkGrey text-gray-900 dark:text-white"
+					/>
+				</div>
+
+				<!-- Date Created To -->
+				<div>
+					<label
+						for="date-to-filter"
+						class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+					>
+						Bitis Tarihi
+					</label>
+					<input
+						id="date-to-filter"
+						type="date"
+						bind:value={dateTo}
+						on:change={applyFilters}
+						class="block w-full rounded-md border-gray-300 dark:border-DarkLightGrey shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm bg-white dark:bg-DarkGrey text-gray-900 dark:text-white"
+					/>
+				</div>
+
+				<!-- Order By -->
+				<div>
+					<label
+						for="sort-filter"
+						class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+					>
+						Siralama
+					</label>
+					<select
+						id="sort-filter"
+						bind:value={sortOption}
+						on:change={applyFilters}
+						class="block w-full rounded-md border-gray-300 dark:border-DarkLightGrey shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm bg-white dark:bg-DarkGrey text-gray-900 dark:text-white"
+					>
+						<option value="createdAt:desc">Olusturulma (En Yeni)</option>
+						<option value="createdAt:asc">Olusturulma (En Eski)</option>
+						<option value="title:asc">Kaynak Adi (A-Z)</option>
+						<option value="title:desc">Kaynak Adi (Z-A)</option>
+					</select>
+				</div>
+			</div>
+
+			{#if hasActiveFilters}
+				<div class="flex items-center justify-between pt-2 border-t border-gray-200 dark:border-DarkLightGrey">
+					<div class="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+						<span>Aktif filtreler:</span>
+						{#if approvedFilter !== 'all'}
+							<span class="inline-flex items-center px-2 py-0.5 rounded bg-gray-100 dark:bg-DarkGrey">
+								Durum: {approvedFilter === 'approved' ? 'Onayli' : 'Onaysiz'}
+							</span>
+						{/if}
+						{#if selectedTagFilter}
+							<span class="inline-flex items-center px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+								#{selectedTagFilter}
+							</span>
+						{/if}
+						{#if dateFrom}
+							<span class="inline-flex items-center px-2 py-0.5 rounded bg-gray-100 dark:bg-DarkGrey">
+								Baslangic: {dateFrom}
+							</span>
+						{/if}
+						{#if dateTo}
+							<span class="inline-flex items-center px-2 py-0.5 rounded bg-gray-100 dark:bg-DarkGrey">
+								Bitis: {dateTo}
+							</span>
+						{/if}
+					</div>
+					<button
+						type="button"
+						on:click={clearFilters}
+						class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+					>
+						Filtreleri Temizle
+					</button>
+				</div>
+			{/if}
+		</div>
+
 		<div
 			class="bg-white dark:bg-DarkerGrey shadow-sm border border-gray-200 dark:border-DarkLightGrey rounded-lg overflow-hidden"
 		>
@@ -256,7 +534,26 @@
 								<th
 									class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider"
 								>
-									{column.label}
+									{#if column.sortable}
+										<button
+											type="button"
+											on:click={toggleDateSort}
+											class="inline-flex items-center gap-1 hover:text-gray-900 dark:hover:text-white uppercase"
+										>
+											{column.label}
+											{#if sortBy === 'createdAt'}
+												<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+													{#if sortDirection === 'desc'}
+														<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+													{:else}
+														<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7" />
+													{/if}
+												</svg>
+											{/if}
+										</button>
+									{:else}
+										{column.label}
+									{/if}
 								</th>
 							{/each}
 							<th
@@ -294,6 +591,24 @@
 										<div class="text-xs text-gray-500 dark:text-gray-400">
 											{source.url.length > 50 ? source.url.substring(0, 50) + '...' : source.url}
 										</div>
+									</td>
+									<td class="px-6 py-4">
+										{#if source.tags && source.tags.length > 0}
+											<div class="flex flex-wrap gap-1 max-w-xs" on:click|stopPropagation>
+												{#each source.tags as tag}
+													<button
+														type="button"
+														on:click={() => filterByTag(tag.name)}
+														title="Bu etikete gore filtrele"
+														class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 hover:bg-blue-200 dark:bg-blue-900 dark:text-blue-200 dark:hover:bg-blue-800 transition-colors"
+													>
+														#{tag.name}
+													</button>
+												{/each}
+											</div>
+										{:else}
+											<span class="text-sm text-gray-400">-</span>
+										{/if}
 									</td>
 									<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
 										{source.groupName || '-'}
@@ -408,18 +723,28 @@
 					</div>
 				{/if}
 
-				{#if viewingSource.tags && viewingSource.tags.length > 0}
-					<div>
-						<label class="block text-sm font-medium text-gray-500 dark:text-gray-400">Etiketler</label>
+				<div>
+					<label class="block text-sm font-medium text-gray-500 dark:text-gray-400">Etiketler</label>
+					{#if viewingSource.tags && viewingSource.tags.length > 0}
 						<div class="mt-1 flex flex-wrap gap-2">
 							{#each viewingSource.tags as tag}
-								<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+								<button
+									type="button"
+									on:click={() => {
+										filterByTag(tag.name);
+										closeDetailModal();
+									}}
+									title="Bu etikete gore filtrele"
+									class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 hover:bg-blue-200 dark:bg-blue-900 dark:text-blue-200 dark:hover:bg-blue-800 transition-colors"
+								>
 									#{tag.name}
-								</span>
+								</button>
 							{/each}
 						</div>
-					</div>
-				{/if}
+					{:else}
+						<p class="mt-1 text-sm text-gray-400">Etiket yok</p>
+					{/if}
+				</div>
 
 				<div class="border-t border-gray-200 dark:border-DarkLightGrey pt-4">
 					<h4 class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">Telegram Bilgileri</h4>
@@ -454,14 +779,14 @@
 
 				<div class="flex justify-end space-x-3 pt-4 border-t border-gray-200 dark:border-DarkLightGrey">
 					{#if !viewingSource.approved}
-						<Button type="button" variant="primary" on:click={() => { quickApprove(viewingSource); closeDetailModal(); }}>
+						<Button type="button" variant="primary" on:click={() => { if (viewingSource) { quickApprove(viewingSource); closeDetailModal(); } }}>
 							Onayla
 						</Button>
 					{/if}
-					<Button type="button" variant="secondary" on:click={() => { openEditModal(viewingSource); closeDetailModal(); }}>
+					<Button type="button" variant="secondary" on:click={() => { if (viewingSource) { openEditModal(viewingSource); closeDetailModal(); } }}>
 						Duzenle
 					</Button>
-					<Button type="button" variant="danger" on:click={() => { openDeleteModal(viewingSource); closeDetailModal(); }}>
+					<Button type="button" variant="danger" on:click={() => { if (viewingSource) { openDeleteModal(viewingSource); closeDetailModal(); } }}>
 						Sil
 					</Button>
 				</div>
@@ -503,6 +828,71 @@
 				placeholder="Kaynak aciklamasi"
 				rows={3}
 			/>
+
+			<!-- Tags Management -->
+			<div class="mb-4">
+				<label
+					for="source-tags-input"
+					class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+				>
+					Etiketler
+				</label>
+
+				{#if formData.hashtags.length > 0}
+					<div class="flex flex-wrap gap-2 mb-2">
+						{#each formData.hashtags as tag}
+							<span
+								class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+							>
+								#{tag}
+								<button
+									type="button"
+									on:click={() => removeTagFromForm(tag)}
+									class="text-blue-600 hover:text-blue-900 dark:text-blue-300 dark:hover:text-white focus:outline-none"
+									aria-label="Etiketi kaldir"
+								>
+									&times;
+								</button>
+							</span>
+						{/each}
+					</div>
+				{/if}
+
+				<div class="flex gap-2">
+					<input
+						id="source-tags-input"
+						type="text"
+						bind:value={tagInput}
+						on:keydown={handleTagKeydown}
+						placeholder="Etiket ara veya yeni etiket yazip Enter'a basin..."
+						class="block w-full rounded-md border-gray-300 dark:border-DarkLightGrey shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm bg-white dark:bg-DarkerGrey text-gray-900 dark:text-white"
+					/>
+					<Button
+						type="button"
+						variant="secondary"
+						on:click={() => addTagToForm(tagInput)}
+					>
+						Ekle
+					</Button>
+				</div>
+
+				{#if filteredTagSuggestions.length > 0}
+					<div class="mt-2">
+						<p class="text-xs text-gray-500 dark:text-gray-400 mb-1">Mevcut etiketler:</p>
+						<div class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 rounded-md border border-gray-200 dark:border-DarkLightGrey bg-gray-50 dark:bg-DarkGrey">
+							{#each filteredTagSuggestions.slice(0, 30) as tag}
+								<button
+									type="button"
+									on:click={() => addTagToForm(tag.name)}
+									class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-white dark:bg-DarkerGrey text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-DarkLightGrey hover:bg-blue-50 hover:border-blue-400 dark:hover:bg-blue-900/40 transition-colors"
+								>
+									+ #{tag.name}
+								</button>
+							{/each}
+						</div>
+					</div>
+				{/if}
+			</div>
 
 			<Input
 				type="checkbox"
