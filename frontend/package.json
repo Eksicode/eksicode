@@ -44,7 +44,7 @@
   "overrides": {
     "@isaacs/brace-expansion": ">=5.0.1",
     "sha.js": ">=2.4.12",
-    "form-data": ">=4.0.4",
+    "form-data": ">=4.0.6",
     "glob": ">=10.5.0",
     "typeorm": ">=0.3.26"
   }
