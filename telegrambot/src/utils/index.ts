@@ -1,5 +1,5 @@
 import errorMessage, { CONFIG_ERROR_PREFIX } from './errorMessage';
-import forAdmins from './forAdmins';
+import forAdmins, { isAdmin } from './forAdmins';
 import log from './log';
 import hastebinize from './hastebinize';
 import CommandValidator from './commandValidator';
@@ -13,6 +13,7 @@ export {
   errorMessage,
   CONFIG_ERROR_PREFIX,
   forAdmins,
+  isAdmin,
   log,
   hastebinize,
   CommandValidator,

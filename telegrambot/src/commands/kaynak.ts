@@ -2,6 +2,7 @@ import { query, queryMany } from '../utils/db-client';
 import { parse } from 'node-html-parser';
 import errorMessage from '../utils/errorMessage';
 import commandLogger from '../utils/commandLogger';
+import { isAdmin } from '../utils/forAdmins';
 
 interface Context {
   message: {
@@ -15,6 +16,7 @@ interface Context {
   telegram: {
     editMessageText: (chatId: number, messageId: number, inlineMessageId: any, text: string) => Promise<any>;
     getChat: (chatId: number) => Promise<{ title?: string; username?: string }>;
+    getChatMember: (chatId: string | number, userId: number) => Promise<{ status: string }>;
     deleteMessage: (chatId: number, messageId: number) => Promise<any>;
   };
   from: {
@@ -33,6 +35,7 @@ interface SourceData {
   tgChannel: number;
   tgUser: number;
   tgUsername?: string;
+  approved?: boolean;
 }
 
 interface ParsedMessage {
@@ -188,10 +191,14 @@ async function getOrCreateTags(hashtags: string[]): Promise<number[]> {
 /**
  * Save source to database with tags
  */
-async function saveSourceToDatabase(source: SourceData, tagIds: number[]): Promise<number | null> {
+async function saveSourceToDatabase(
+  source: SourceData,
+  tagIds: number[],
+  queryFn: typeof query = query
+): Promise<number | null> {
   try {
     // Insert source
-    const result = await query(
+    const result = await queryFn(
       `INSERT INTO sources (title, description, url, "groupName", "tgChannel", "tgUser", "tgUsername", approved, active, "createdAt", "updatedAt")
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
        ON CONFLICT (title) DO NOTHING
@@ -204,7 +211,7 @@ async function saveSourceToDatabase(source: SourceData, tagIds: number[]): Promi
         source.tgChannel.toString(),
         source.tgUser.toString(),
         source.tgUsername || null,
-        false,
+        Boolean(source.approved),
         true
       ]
     );
@@ -219,7 +226,7 @@ async function saveSourceToDatabase(source: SourceData, tagIds: number[]): Promi
     // Connect tags to source via junction table
     if (tagIds.length > 0) {
       for (const tagId of tagIds) {
-        await query(
+        await queryFn(
           `INSERT INTO "_SourceTags" ("A", "B")
            VALUES ($1, $2)
            ON CONFLICT DO NOTHING`,
@@ -261,6 +268,9 @@ async function kaynakCommand(ctx: Context): Promise<void> {
       reply_to_message_id: ctx.message.message_id
     });
 
+    // Check if sender is an admin for auto-approval
+    const autoApprove = await isAdmin(ctx);
+
     // Get group name
     let groupName = ctx.message.chat.title || 'Bilinmeyen Grup';
     if (ctx.message.chat.type === 'private') {
@@ -292,7 +302,8 @@ async function kaynakCommand(ctx: Context): Promise<void> {
         groupName,
         tgChannel: ctx.message.chat.id,
         tgUser: ctx.message.from.id,
-        tgUsername: ctx.from?.username
+        tgUsername: ctx.from?.username,
+        approved: autoApprove
       };
 
       const sourceId = await saveSourceToDatabase(sourceData, tagIds);
@@ -311,7 +322,9 @@ async function kaynakCommand(ctx: Context): Promise<void> {
     let responseText = '';
     if (successCount > 0) {
       responseText = `✅ ${successCount} kaynak başarıyla eklendi!\n\n`;
-      responseText += '📋 Admin onayından sonra sitede görünecektir.';
+      responseText += autoApprove
+        ? '✅ Admin olduğunuz için otomatik olarak onaylandı.'
+        : '📋 Admin onayından sonra sitede görünecektir.';
     }
     if (failedCount > 0) {
       if (responseText) responseText += '\n\n';
@@ -359,3 +372,4 @@ async function kaynakCommand(ctx: Context): Promise<void> {
 }
 
 export default kaynakCommand;
+export { saveSourceToDatabase };

@@ -1,21 +1,33 @@
 interface Context {
-  from: { id: number };
-  telegram: any;
+  from?: { id: number };
+  message?: { from?: { id: number } };
+  telegram: {
+    getChatMember: (chatId: string | number, userId: number) => Promise<{ status: string }>;
+  };
 }
 
-async function forAdmins(ctx: Context, cb: (ctx: Context) => any): Promise<any> {
+async function isAdmin(ctx: Context): Promise<boolean> {
+  const adminChannelId = process.env.ADMIN_CH_ID;
+  const userId = ctx.from?.id ?? ctx.message?.from?.id;
+
+  if (!adminChannelId || !userId) {
+    return false;
+  }
+
   try {
-    const check = await ctx.telegram.getChatMember(
-      process.env.ADMIN_CH_ID!,
-      ctx.from.id
-    );
-    if (check && check.status !== 'kicked' && check.status !== 'left') {
-      return cb(ctx);
-    }
+    const check = await ctx.telegram.getChatMember(adminChannelId, userId);
+    return Boolean(check && check.status !== 'kicked' && check.status !== 'left');
   } catch (e) {
     console.error(e);
+    return false;
+  }
+}
+
+async function forAdmins(ctx: Context, cb: (ctx: any) => any): Promise<any> {
+  if (await isAdmin(ctx)) {
+    return cb(ctx);
   }
 }
 
 export default forAdmins;
-export { forAdmins };
+export { forAdmins, isAdmin };

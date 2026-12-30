@@ -8,7 +8,7 @@
         "start": "node dist/telegram_func.js",
         "dev": "ts-node telegram_func.ts",
         "watch": "tsc --watch",
-        "test": "node -r ts-node/register --test test/userCountJob.test.ts"
+        "test": "node -r ts-node/register --test test/userCountJob.test.ts test/kaynakAutoApprove.test.ts"
     },
     "keywords": [
         "eksicode",
