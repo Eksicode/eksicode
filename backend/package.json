@@ -50,7 +50,7 @@
     "jsonwebtoken": "^9.0.2",
     "module-alias": "^2.2.3",
     "morgan": "^1.10.0",
-    "multer": "^2.0.2",
+    "multer": "^2.5.0",
     "nodemailer": "^7.0.12",
     "tslib": "^2.8.1",
     "uuid": "^11.1.0",
