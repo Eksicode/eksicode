@@ -8,7 +8,7 @@
         "start": "node dist/telegram_func.js",
         "dev": "ts-node telegram_func.ts",
         "watch": "tsc --watch",
-        "test": "node -r ts-node/register --test test/userCountJob.test.ts"
+        "test": "node -r ts-node/register --test test/userCountJob.test.ts test/kaynakAutoApprove.test.ts"
     },
     "keywords": [
         "eksicode",
@@ -21,7 +21,7 @@
     "dependencies": {
         "bullmq": "^5.0.0",
         "dotenv": "^17.2.3",
-        "form-data": "^2.5.5",
+        "form-data": "^2.5.6",
         "http": "0.0.1-security",
         "ioredis": "^5.3.2",
         "node-cron": "^4.2.1",
@@ -33,7 +33,7 @@
         "tough-cookie": ">=4.1.3"
     },
     "overrides": {
-        "form-data": "^2.5.5",
+        "form-data": "^2.5.6",
         "qs": ">=6.14.1"
     },
     "devDependencies": {

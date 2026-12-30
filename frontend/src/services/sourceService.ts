@@ -40,14 +40,57 @@ export interface SourcesServiceResponse {
 }
 
 /**
- * Fetch all sources from the API
+ * Fetch all sources from the API, optionally filtered by tag
  */
 export const getAllSources = async (
   page: number = 1,
   limit: number = 10,
-  options?: any
+  options?: { cache?: RequestCache; next?: { revalidate: number } },
+  tag?: string
 ): Promise<SourcesServiceResponse> => {
   try {
+    const trimmedTag = tag?.trim();
+
+    if (trimmedTag) {
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+      if (!apiUrl) {
+        throw new Error('API URL is not defined');
+      }
+
+      const params = new URLSearchParams({
+        summaryOnly: 'false',
+        limit: String(limit),
+        page: String(page),
+        tag: trimmedTag,
+      });
+
+      const response = await fetch(`${apiUrl}/sources?${params.toString()}`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        cache: options?.cache ?? 'no-store',
+        next: options?.next,
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const data = await response.json();
+
+      return {
+        data: data.data || [],
+        meta: {
+          page: data.meta?.currentPage || page,
+          pageSize: data.meta?.limit || limit,
+          totalPages: data.meta?.totalPages || 0,
+          total: data.meta?.total || 0,
+        },
+        message: data.message || 'Sources fetched successfully',
+      };
+    }
+
     const response = await getData<Source, BackendSourcesMeta>(
       'sources',
       false, // summaryOnly

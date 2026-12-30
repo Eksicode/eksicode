@@ -22,13 +22,15 @@ const SourcesSearch: React.FC<SourcesSearchProps> = ({
     
     if (query.trim()) {
       params.set('search', query.trim());
+      params.delete('tag');
       params.set('page', '1'); // Reset to first page when searching
     } else {
       params.delete('search');
       params.delete('page');
     }
     
-    router.push(`/kaynaklar?${params.toString()}`);
+    const queryString = params.toString();
+    router.push(queryString ? `/kaynaklar?${queryString}` : '/kaynaklar');
   };
 
   return (
